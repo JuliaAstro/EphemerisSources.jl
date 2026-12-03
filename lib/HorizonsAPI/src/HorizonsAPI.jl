@@ -56,7 +56,17 @@ urlify(x::Bool) = x ? "YES" : "NO"
 urlify(x::Nothing) = "NONE"
 urlify(x::Missing) = missing
 urlify(x::Number) = "'$x'"
-urlify(x::AbstractFloat) = "'$(@sprintf("%.15g", x))'"  # Horizons rejects exponent notation, e.g. Julian days printed as 2.46e6
+
+# Horizons rejects exponent notation, which Julia prints for large floats such as Julian days
+# (`2.4603105e6`). Use the fewest significant digits, from 15 to 17, which parse back to the
+# same value, so that times such as `TLIST` entries keep their full precision.
+function urlify(x::AbstractFloat)
+    text = @sprintf("%.15g", x)
+    parse(typeof(x), text) == x || (text = @sprintf("%.16g", x))
+    parse(typeof(x), text) == x || (text = @sprintf("%.17g", x))
+    return "'$text'"
+end
+
 urlify(x::NTuple) = """'$(replace(string(x), " " => "", "(" => "", ")" => ""))'"""
 urlify(x::AbstractVector) = join(urlify.(x), " ")
 

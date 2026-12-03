@@ -1,4 +1,18 @@
+# PkgEval's sandbox image (Debian bookworm) has an outdated CA bundle that doesn't trust
+# JPL's certificate chain (Sectigo Public Server Authentication Root R46). Use Julia's
+# bundled CA roots there instead; certificates are still verified.
+if get(ENV, "PKGEVAL", "false") == "true"
+    using NetworkOptions
+    ENV["JULIA_SSL_CA_ROOTS_PATH"] = NetworkOptions.bundled_ca_roots()
+end
+
 using Test, HorizonsAPI
+
+"""
+Normalize Horizons text for regression comparisons: unify line endings and
+drop trailing whitespace on each line, which Horizons does not keep stable.
+"""
+normalize(s) = join((rstrip(line) for line in split(replace(s, "\r\n" => "\n"), '\n')), '\n') |> strip
 
 @testset "URL Encoding" begin
     # Horizons does not accept exponent notation, which Julia uses for large floats such as
@@ -7,6 +21,10 @@ using Test, HorizonsAPI
     @test HorizonsAPI.urlify(60000.0) == "'60000'"
     @test HorizonsAPI.urlify(0.003) == "'0.003'"
     @test HorizonsAPI.urlify([2460000.5, 2460001.5]) == "'2460000.5' '2460001.5'"
+    # Sub-millisecond times survive: 15 significant digits would round these by ~0.3 ms and ~3 µs
+    @test HorizonsAPI.urlify(2460310.5000000033) == "'2460310.5000000033'"
+    @test HorizonsAPI.urlify(60310.50000000347) == "'60310.50000000347'"
+    @test HorizonsAPI.urlify(0.1 + 0.2) == "'0.30000000000000004'"
     @test HorizonsAPI.urlify(499) == "'499'"
     @test HorizonsAPI.urlify(true) == "YES"
     @test HorizonsAPI.urlify("@10") == "'@10'"
@@ -19,12 +37,11 @@ end
 
     response = HorizonsAPI.request(-1; format="text", MAKE_EPHEM=false, OBJ_DATA=false)
 
-    normalize_newlines(s) = replace(s, r"\r\n" => "\n")
     response = String(response.body)
-    response = join(split(response, "\n")[1:2], "\n") |> strip |> normalize_newlines
-    regression = read("regression/api-version.txt", String) |> strip |> normalize_newlines
+    response = join(split(response, "\n")[1:2], "\n")
+    regression = read("regression/api-version.txt", String)
 
-    @test strip(response) == strip(regression)
+    @test normalize(response) == normalize(regression)
 
 end
 
@@ -32,13 +49,11 @@ end
 
     response = fetch_properties(499; format="text")
 
-    normalize_newlines(s) = replace(s, r"\r\n" => "\n")
     response = String(response.body)
-    response = join(split(response, "\n")[3:end], "\n") |> normalize_newlines
+    response = join(split(response, "\n")[3:end], "\n")
+    regression = read("regression/mars-properties.txt", String)
 
-    regression = read("regression/mars-properties.txt", String) |> normalize_newlines
-
-    @test strip(response) == strip(regression)
+    @test normalize(response) == normalize(regression)
 
 end
 
@@ -52,14 +67,13 @@ end
         format="text"
     )
 
-    normalize_newlines(s) = replace(s, r"\r\n" => "\n")
     response = String(response.body)
     _, response = split(response, "\$\$SOE"; limit=2)
     response, _ = split(response, "\$\$EOE"; limit=2)
 
     regression = read("regression/jupiter-vectors.txt", String)
 
-    @test normalize_newlines(strip(response)) == normalize_newlines(strip(regression))
+    @test normalize(response) == normalize(regression)
 
 end
 
